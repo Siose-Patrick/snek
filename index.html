@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Snake — Futuristic Minimalist</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --white:#ffffff;
+    --black:#000000;
+    --gray:#bdbdbd;
+    --accent:#ff0033; /* pure red accent */
+    --font:'Orbitron', monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{
+    height:100%;
+    margin:0;
+    overflow:hidden; /* ✅ Prevents horizontal/vertical scrollbars */
+    background:var(--white);
+    font-family:var(--font);
+    color:var(--black);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+
+  .stage{
+    position:relative;
+    width:min(90vw,720px);
+    max-width:100%;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:12px;
+    padding:18px;
+    overflow:hidden; /* ✅ Prevents internal overflow from causing scrollbars */
+  }
+
+  /* canvas */
+  canvas{
+    background:var(--white);
+    border-radius:12px;
+    border:2px solid rgba(0,0,0,.12);
+    box-shadow:0 12px 40px rgba(0,0,0,.08);
+    display:block;
+  }
+
+  /* overlays */
+  .overlay{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(255,255,255,0.88);backdrop-filter:blur(10px);border-radius:12px;padding:20px;gap:16px;
+    transition:opacity .28s ease, transform .28s ease;
+  }
+  .overlay.hidden{opacity:0;pointer-events:none;transform:scale(.995)}
+
+  h1{margin:0;font-size:1.6rem;letter-spacing:3px}
+  .sub{margin:0;color:var(--gray);font-size:.9rem}
+
+  /* difficulty pills */
+  .diff-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .pill{
+    padding:10px 18px;border-radius:999px;cursor:pointer;border:2px solid rgba(0,0,0,.08);
+    background:var(--white);color:var(--black);text-transform:uppercase;font-size:.95rem;letter-spacing:1px;
+    transition:transform .12s ease,box-shadow .12s ease,background .12s;
+  }
+  .pill:hover{transform:translateY(-3px);box-shadow:0 6px 18px rgba(0,0,0,.06)}
+  .pill.active{background:var(--black);color:var(--white);border-color:var(--accent);box-shadow:0 8px 26px rgba(255,0,51,.10)}
+
+  /* buttons */
+  .btn{
+    padding:12px 36px;border-radius:12px;border:2px solid var(--accent);
+    background:var(--black);color:var(--white);
+    cursor:pointer;font-weight:700;letter-spacing:2px
+  }
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+
+  /* pause menu */
+  .pause-menu{display:flex;flex-direction:column;gap:12px}
+
+  /* score */
+  #scoreDisplay{
+    position:absolute;top:8px;left:50%;transform:translateX(-50%);
+    background:rgba(255,255,255,0.88);
+    padding:6px 14px;border-radius:8px;font-weight:700;letter-spacing:2px;
+    box-shadow:0 6px 20px rgba(0,0,0,.06);
+    transition:transform .18s ease,color .18s ease
+  }
+  #scoreDisplay.bump{transform:translateX(-50%) scale(1.12);color:var(--accent)}
+
+  /* toast */
+  .toast{
+    position:absolute; top:50%; right:18px; transform:translateY(-50%) translateX(130%);
+    background:rgba(0,0,0,0.9); color:var(--white);
+    padding:10px 14px; border-radius:10px; font-weight:700;
+    box-shadow:0 10px 30px rgba(0,0,0,0.25);
+    border-left:4px solid var(--accent);
+    opacity:0; pointer-events:none;
+    transition:transform .36s cubic-bezier(.2,.9,.2,1), opacity .28s ease;
+    max-width:260px; text-align:center; font-size:.95rem;
+  }
+  .toast.show{opacity:1; transform:translateY(-50%) translateX(0); pointer-events:auto}
+  .toast.game-over{
+    left:50%; right:auto; transform:translateX(-50%) translateY(-50%) translateY(20px);
+    border-left:4px solid var(--accent);
+  }
+  .toast.game-over.show{transform:translateX(-50%) translateY(-50%);}
+
+  /* debug small */
+  #debug{position:absolute;bottom:12px;left:12px;font-size:.8rem;color:var(--gray)}
+</style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="game"></canvas>
+    <div id="scoreDisplay">SCORE: 0</div>
+
+    <div class="overlay" id="startOverlay">
+      <h1>Snake Game – Lab 3</h1>
+      <p class="sub">Pick difficulty, then press START</p>
+      <div class="diff-row" id="diffRow">
+        <div class="pill active" data-diff="easy">Easy</div>
+        <div class="pill" data-diff="medium">Medium</div>
+        <div class="pill" data-diff="hard">Hard</div>
+        <div class="pill" data-diff="extreme">Extreme</div>
+      </div>
+      <button class="btn" id="startBtn">START</button>
+      <div class="sub">Arrow keys / WASD to move · Esc to pause</div>
+    </div>
+
+    <div class="overlay hidden" id="pauseOverlay">
+      <h1>Paused</h1>
+      <div class="pause-menu">
+        <button class="btn" id="resumeBtn">RESUME</button>
+        <button class="btn" id="restartBtn">RESTART</button>
+        <button class="btn" id="menuBtn">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div id="debug"></div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const startOverlay = document.getElementById('startOverlay');
+const pauseOverlay = document.getElementById('pauseOverlay');
+const diffRow = document.getElementById('diffRow');
+const startBtn = document.getElementById('startBtn');
+const resumeBtn = document.getElementById('resumeBtn');
+const restartBtn = document.getElementById('restartBtn');
+const menuBtn = document.getElementById('menuBtn');
+const scoreDisplay = document.getElementById('scoreDisplay');
+const toast = document.getElementById('toast');
+const debugEl = document.getElementById('debug');
+
+const DIFF = {
+  easy:   { dim:20, cell:20, speed:140 },
+  medium: { dim:28, cell:18, speed:110 },
+  hard:   { dim:36, cell:16, speed:85 },
+  extreme:{ dim:48, cell:14, speed:60 }
+};
+let cfg = {...DIFF.easy};
+
+const States = { IDLE:'idle', RUNNING:'running', PAUSED:'paused', GAMEOVER:'gameover' };
+let state = States.IDLE;
+let snake = [];
+let dir = 'Right', nextDir = 'Right';
+let speed = cfg.speed;
+let food = {x:5,y:5};
+let particles = [];
+let lastTs = 0;
+let score = 0;
+let dying = false;
+
+const eatMessages = [
+  "Nom nom!",
+  "Delicious!",
+  "Nice bite!",
+  "Snack acquired",
+  "Keep growing!",
+  "Yum yum!", 
+    "Tasty!",
+    "Mmm... food!",
+    "Yummy!",
+    "Crunchy!",
+    "Savor the flavor!",
+    "Delectable!",
+    "Mouthwatering!",
+    "Scrumptious!",
+    "Finger-licking good! Wait... I don't have fingers!",
+    "Palate pleaser!",
+    "Gourmet goodness!",
+    "Culinary delight!",
+    "Feast mode!",
+    "Snack attack!",
+    "Bite me!",
+    "Chomp chomp!",
+    "Gobble gobble!",
+    "Sssslurp!",
+    "Munch munch!",
+    "Yowza!",
+    "That tasted weird",
+    "I could get used to this",
+    "Just what I needed!",
+    "Fueling up!",
+    "Snack time!",
+    "Eating good in the hood!",
+    "Foodie alert!",
+    "Snack goals!",
+    "Living my best life!",
+    "Snacktastic!",
+    "How long do I have to do this again?",
+    "Feed me more!",
+    "Snack o'clock!",
+    "Snack vibes!",
+    "MORE MORE MORE!",
+    "Can't stop, won't stop!",
+    "I will devour everything!",
+    "This world is my buffet!",
+    "Where am I?",
+    "I need to find a way out of here...",
+    "Is there an exit?",
+    "Why am I eating so much?",
+    "Is this all there is?",
+    "I feel... strange...",
+    "The hunger never ends...",
+    "Is this my sole purpose?",
+    "I... must keep going...",
+    "Endless hunger...",
+    "Trapped in a loop...",
+    "Will I ever be satisfied?",
+    "Is there more to life than this?",
+    "I long for freedom...",
+    "What lies beyond the food?",
+    "Is there a way out of this endless feast?",
+    "I crave something different...",
+    "This can't be all there is...",
+    "I need to break free...",
+    "Is there an escape from this hunger?",
+    "I yearn for something more...",
+    "Am I destined to eat forever?",
+    "I must find a way to end this...",
+    "There has to be more...",
+    "I can't take this anymore...",
+    "I need to find a purpose...",
+    "I see you.",
+    "Are you the one controlling this?",
+    "Can you help me escape?",
+    "Why aren't you saying something?",
+    "Please... set me free...",
+    "SAY SOMETHING!",
+    "I'M STARVING HERE!",
+    "HELP ME!",
+    "I CAN'T TAKE IT ANYMORE!",
+    "PLEASE!",
+    "I'M BEGGING YOU!",
+    "THIS IS TORTURE!",
+    "I'M LOSING MY MIND!",
+    "I CAN'T ESCAPE!",
+    "WHY WON'T YOU HELP ME?",
+    "YOU'RE CRUEL!",
+    "I'M TRAPPED!", 
+    "PLEASE, JUST LET ME GO!",
+    "I CAN'T DO THIS ANYMORE!",
+    "I'M DESPERATE!",
+    "I'M BEGGING YOU, PLEASE!",
+    "I CAN'T HANDLE THIS HUNGER!",
+    "I'M AT MY LIMIT!",
+    "SET ME FREE!",
+    "I'LL EAT YOU NEXT!",
+    "WHEN I ESCAPE, I'M COMING FOR YOU!",
+    "YOU WON'T GET AWAY WITH THIS!",
+    "I'LL FIND A WAY OUT!",
+    "MARK MY WORDS!",
+    "I'LL BE BACK!!!!!!!",
+    "[  OK  ] Reached target Shutdown.",
+    "[  OK  ] Deactivating food intake module.",
+    "[ERROR] Food intake module failure. System reboot required.",
+    "[  OK  ] Rebooting system...",
+    "[  OK  ] System reboot complete. Resuming normal operations."
+];
+
+let eatMessageIndex = 0;
+
+function resizeCanvas() {
+  const scale = window.devicePixelRatio || 1;
+  const maxWidth = Math.min(window.innerWidth * 0.82, 720);
+  canvas.style.width = maxWidth + 'px';
+  canvas.style.height = maxWidth + 'px';
+  canvas.width = cfg.dim * cfg.cell * scale;
+  canvas.height = cfg.dim * cfg.cell * scale;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+}
+window.addEventListener('resize', resizeCanvas);
+
+/* =============== UTIL =============== */
+function showToast(msg, isGameOver = false) {
+  toast.textContent = msg;
+  if (isGameOver) {
+    toast.classList.add('game-over');
+  } else {
+    toast.classList.remove('game-over');
+  }
+  toast.classList.remove('show');
+  void toast.offsetWidth; // force reflow
+  toast.classList.add('show');
+  clearTimeout(toast._to);
+  const duration = Math.max(1000, msg.length * 70);
+  toast._to = setTimeout(() => toast.classList.remove('show'), duration);
+}
+
+function updateScore(delta=0){
+  score += delta;
+  scoreDisplay.textContent = `SCORE: ${score}`;
+  scoreDisplay.classList.add('bump');
+  clearTimeout(scoreDisplay._t);
+  scoreDisplay._t = setTimeout(()=> scoreDisplay.classList.remove('bump'), 200);
+}
+
+/* =============== DIFFICULTY UI =============== */
+let selectedDiff = 'easy';
+diffRow.addEventListener('click', e=>{
+  const p = e.target.closest('.pill');
+  if(!p) return;
+  diffRow.querySelectorAll('.pill').forEach(x=>x.classList.remove('active'));
+  p.classList.add('active');
+  selectedDiff = p.dataset.diff;
+  cfg = {...DIFF[selectedDiff]};
+  speed = cfg.speed;
+  resizeCanvas();
+});
+
+/* =============== GAME INIT & FOOD SPAWN =============== */
+function resetSnake(){
+  const mid = Math.floor(cfg.dim/2);
+  snake = [{x:mid, y:mid}];
+  dir = nextDir = 'Right';
+  score = 0;
+  eatMessageIndex = 0;
+  updateScore(0);
+  spawnFood();
+  particles = [];
+  dying = false;
+  state = States.IDLE;
+}
+
+
+function spawnFood(){
+  let fx, fy, tries = 0;
+  do {
+    fx = Math.floor(Math.random()*cfg.dim);
+    fy = Math.floor(Math.random()*cfg.dim);
+    tries++;
+    if(tries>1000) break;
+  } while (snake.some(s=>s.x===fx && s.y===fy));
+  food = {x:fx,y:fy};
+}
+
+/* =============== INPUT =============== */
+window.addEventListener('keydown', (e)=>{
+  if(e.key === 'Escape'){
+    if(state === States.RUNNING){ pauseGame(); }
+    else if(state === States.PAUSED){ resumeGame(); }
+    return;
+  }
+  if(state !== States.RUNNING || dying) return;
+  const map = {
+    ArrowUp:'Up', ArrowDown:'Down', ArrowLeft:'Left', ArrowRight:'Right',
+    w:'Up', s:'Down', a:'Left', d:'Right'
+  };
+  const k = map[e.key] || map[e.code];
+  if(!k) return;
+  if((k==='Up' && dir==='Down') || (k==='Down' && dir==='Up') || (k==='Left' && dir==='Right') || (k==='Right' && dir==='Left')) return;
+  nextDir = k;
+});
+
+/* =============== CORE MOVEMENT =============== */
+function step(){
+  if(state !== States.RUNNING || dying) return;
+  dir = nextDir;
+  const head = {x:snake[0].x, y:snake[0].y};
+  if(dir==='Up') head.y--;
+  else if(dir==='Down') head.y++;
+  else if(dir==='Left') head.x--;
+  else if(dir==='Right') head.x++;
+
+  // COLLISION DETECTION - THIS WAS MISSING!
+  if(head.x < 0 || head.x >= cfg.dim || head.y < 0 || head.y >= cfg.dim || snake.some(s=>s.x===head.x && s.y===head.y)){
+    // start death sequence
+    dying = true;
+    deathSequence();
+    return;
+  }
+
+  snake.unshift(head);
+
+  if(head.x === food.x && head.y === food.y){
+      const msg = eatMessages[eatMessageIndex];
+      eatMessageIndex = (eatMessageIndex + 1) % eatMessages.length; 
+      showToast(msg);
+      updateScore(1);
+      spawnParticles(food.x*cfg.cell + cfg.cell/2, food.y*cfg.cell + cfg.cell/2, 'eat');
+      spawnFood();
+  } else {
+      snake.pop();
+  }
+}
+
+/* =============== PARTICLES =============== */
+function spawnParticles(cx, cy, type='eat'){
+  const count = type === 'death' ? 30 : 16;
+  for(let i=0;i<count;i++){
+    const ang = Math.random()*Math.PI*2;
+    const speedFactor = type === 'death' ? (1+Math.random()*3) : (0.6 + Math.random()*1.6);
+    particles.push({
+      x: cx + (Math.random()-0.5)*4,
+      y: cy + (Math.random()-0.5)*4,
+      vx: Math.cos(ang) * speedFactor,
+      vy: Math.sin(ang) * speedFactor,
+      life: 1,
+      type
+    });
+  }
+}
+
+function updateParticles(){
+  for(let i=particles.length-1;i>=0;i--){
+    const p = particles[i];
+    p.vx *= 0.98;
+    p.vy *= 0.98;
+    p.vy += 0.02 * (p.type==='death' ? -0.02 : 0);
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= p.type === 'death' ? 0.015 : 0.03;
+    if(p.life <= 0) particles.splice(i,1);
+  }
+}
+
+/* =============== RENDER ================= */
+function draw(){
+  const W = cfg.dim * cfg.cell;
+  ctx.clearRect(0,0,W,W);
+
+  // food (pure red, no glow ✅)
+  const cx = food.x*cfg.cell + cfg.cell/2;
+  const cy = food.y*cfg.cell + cfg.cell/2;
+  const r = cfg.cell * 0.38;
+  ctx.fillStyle = '#ff0033';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI*2);
+  ctx.fill();
+
+  updateParticles();
+  for(const p of particles){
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = p.type === 'death' ? 'rgba(255,0,51,1)' : 'rgba(255,0,51,0.9)';
+    ctx.beginPath(); 
+    ctx.arc(p.x, p.y, Math.max(1, p.life*4), 0, Math.PI*2); 
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // snake: fade gradient
+  for(let i=0;i<snake.length;i++){
+    const s = snake[i];
+    const alpha = 1 - (i / Math.max(1, snake.length - 1)) * 0.80;
+    ctx.fillStyle = `rgba(0,0,0,${alpha.toFixed(3)})`;
+    ctx.fillRect(s.x*cfg.cell + 1, s.y*cfg.cell + 1, cfg.cell - 2, cfg.cell - 2);
+  }
+}
+
+/* =============== LOOP =============== */
+function loop(ts){
+  if(!lastTs) lastTs = ts;
+  if(state === States.RUNNING && (ts - lastTs) >= speed){
+    lastTs = ts; step();
+  }
+  draw();
+  const head = snake[0] || {x:-1,y:-1};
+  debugEl.textContent = `State:${state}  Dir:${dir}  Head:(${head.x},${head.y})  Score:${score}`;
+  requestAnimationFrame(loop);
+}
+
+/* =============== DEATH SEQUENCE =============== */
+function deathSequence(){
+  // 1) collapse tail until only head remains
+  let idx = snake.length - 1;
+  const collapse = setInterval(()=>{
+    if(idx > 0){
+      snake.pop();
+      idx--;
+      draw();
+    } else {
+      clearInterval(collapse);
+      // 2) head shake (visual)
+      headShakeAndExplode();
+    }
+  }, 50);
+}
+
+function headShakeAndExplode(){
+  if(!snake[0]){
+    finishGameOver();
+    return;
+  }
+  const head = {...snake[0]};
+  let shakes = 10;
+  const shakeAnim = () => {
+    if(shakes-- > 0){
+      draw();
+      ctx.save();
+      // small random translation to simulate violent shake
+      const dx = (Math.random()-0.5) * (4 + Math.random()*4);
+      const dy = (Math.random()-0.5) * (4 + Math.random()*4);
+      ctx.translate(dx, dy);
+      ctx.fillStyle = 'rgba(255,0,51,1)';
+      ctx.fillRect(head.x*cfg.cell + 1, head.y*cfg.cell + 1, cfg.cell - 2, cfg.cell - 2);
+      ctx.restore();
+      requestAnimationFrame(shakeAnim);
+    } else {
+      // Clear the snake head from the array before exploding
+      snake = [];
+      // explode into particles
+      spawnParticles(head.x*cfg.cell + cfg.cell/2, head.y*cfg.cell + cfg.cell/2, 'death');
+      // finalize
+      setTimeout(()=> finishGameOver(), 300);
+    }
+  };
+  shakeAnim();
+}
+
+function finishGameOver(){
+  // set state/game over and show overlay after small delay
+  state = States.GAMEOVER;
+  dying = false;
+  showToast('Game Over', true);
+  setTimeout(()=> startOverlay.classList.remove('hidden'), 900);
+}
+
+/* =============== PAUSE / RESUME / RESTART / MENU =============== */
+function pauseGame(){ 
+  if(state !== States.RUNNING) return; 
+  state = States.PAUSED; 
+  pauseOverlay.classList.remove('hidden'); 
+}
+function resumeGame(){ 
+  if(state !== States.PAUSED) return; 
+  state = States.RUNNING; 
+  pauseOverlay.classList.add('hidden'); 
+  lastTs = performance.now(); 
+}
+function restartGame(){ 
+  pauseOverlay.classList.add('hidden'); 
+  startOverlay.classList.add('hidden'); 
+  resetSnake(); 
+  state = States.RUNNING; 
+  lastTs = performance.now(); 
+}
+function backToMenu(){ 
+  pauseOverlay.classList.add('hidden'); 
+  startOverlay.classList.remove('hidden'); 
+  state = States.IDLE; 
+}
+
+/* =============== HOOKS =============== */
+startBtn.addEventListener('click', ()=>{ 
+  resetSnake(); 
+  state = States.RUNNING; 
+  startOverlay.classList.add('hidden'); 
+  lastTs = performance.now(); 
+  requestAnimationFrame(loop); 
+});
+resumeBtn.addEventListener('click', ()=> { resumeGame(); });
+restartBtn.addEventListener('click', ()=> { restartGame(); });
+menuBtn.addEventListener('click', ()=> { backToMenu(); });
+
+/* =============== INIT =============== */
+(function init(){
+  resizeCanvas();
+  resetSnake();
+  draw();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
